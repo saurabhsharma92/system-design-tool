@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Architecture — System Design Tool</title>
+  <style>
+    :root {
+      --text: #1c1c1e;
+      --text-secondary: #6e6e73;
+      --bg: #ffffff;
+      --bg-secondary: #f5f5f7;
+      --accent: #5e5ce6;
+      --font: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+      --font-mono: "SF Mono", "Menlo", monospace;
+      --max-width: 780px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #f5f5f7; --text-secondary: #8e8e93;
+        --bg: #000000; --bg-secondary: #1c1c1e; --accent: #7d7aff;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font); color: var(--text); background: var(--bg); line-height: 1.65; -webkit-font-smoothing: antialiased; }
+    .container { max-width: var(--max-width); margin: 0 auto; padding: 48px 24px 80px; }
+    .back { font-size: 0.85rem; color: var(--accent); text-decoration: none; display: inline-block; margin-bottom: 24px; }
+    .back:hover { text-decoration: underline; }
+    h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px; }
+    .subtitle { color: var(--text-secondary); font-size: 1.05rem; margin-bottom: 36px; }
+    h2 { font-size: 1.3rem; font-weight: 700; margin: 36px 0 12px; padding-bottom: 8px; border-bottom: 2px solid var(--bg-secondary); }
+    h3 { font-size: 1.05rem; font-weight: 600; margin: 24px 0 8px; }
+    p { margin: 0 0 14px; }
+    code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-secondary); padding: 2px 6px; border-radius: 4px; }
+    pre { font-family: var(--font-mono); font-size: 0.82rem; background: var(--bg-secondary); border-radius: 12px; padding: 18px 20px; overflow-x: auto; margin: 0 0 18px; line-height: 1.6; }
+    ul, ol { padding-left: 1.4em; margin: 0 0 14px; }
+    li { margin-bottom: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 0 0 18px; }
+    th { text-align: left; padding: 10px 14px; background: var(--bg-secondary); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); border-bottom: 1px solid var(--bg-secondary); }
+    td { padding: 10px 14px; border-bottom: 1px solid var(--bg-secondary); vertical-align: top; }
+    .callout { background: var(--bg-secondary); border-left: 4px solid var(--accent); border-radius: 0 8px 8px 0; padding: 14px 16px; margin: 18px 0; font-size: 0.92rem; }
+  </style>
+</head>
+<body>
+<div class="container">
+
+<a class="back" href="index.html">&larr; Back to home</a>
+
+<h1>Architecture Overview</h1>
+<p class="subtitle">How the System Design Tool is built — patterns, layers, and data flow.</p>
+
+<h2>Core Principle: Unidirectional Data Flow</h2>
+<pre>
+Views (SwiftUI)
+  |  bind to @Published properties
+  v
+Stores (ObservableObject, @MainActor)
+  |  call async methods
+  v
+Services (Swift actor — thread-safe, no manual locking)
+  |  network / IO
+  v
+External APIs
+</pre>
+
+<p>Every feature follows this pattern. Views never call services directly. Stores own all mutable state and run on the main actor. Services are Swift actors — thread-safe by construction without manual locking.</p>
+
+<h2>Layer Details</h2>
+
+<h3>Views (SwiftUI)</h3>
+<ul>
+  <li>Declarative UI that binds to <code>@Published</code> properties on stores</li>
+  <li>Navigation driven by <code>NavigationRouter.shared</code> for cross-tab deep linking</li>
+  <li>Feature flag (<code>V2/FeatureFlags.swift</code>) toggles between V1 (5-tab) and V2 (3-tab) layouts</li>
+</ul>
+
+<h3>Stores (ObservableObject)</h3>
+<ul>
+  <li>All marked <code>@MainActor</code> — UI state updates are always on the main thread</li>
+  <li>Persist to <code>UserDefaults</code> where needed (settings, reading progress, favorites)</li>
+  <li>Examples: <code>AuthStore</code>, <code>SDCanvasStore</code>, <code>DocStore</code>, <code>FavoriteStore</code>, <code>AIQuotaStore</code></li>
+</ul>
+
+<h3>Services (Swift actor)</h3>
+<ul>
+  <li>All new services must be Swift <code>actor</code> types — no manual locking needed</li>
+  <li>Handle all network I/O, file operations, and external API calls</li>
+  <li>Examples: <code>GeminiService</code>, <code>DocSyncService</code>, <code>BlogFeedService</code>, <code>SDValidationService</code></li>
+</ul>
+
+<h2>Feature Architecture</h2>
+
+<h3>Design Canvas</h3>
+<pre>
+DesignCanvasView
+  |
+  v
+SDCanvasStore (nodes, edges, connect mode)
+  |
+  v
+SDValidationService
+  |-- Algorithmic scoring (F1-based, count-aware)
+  |-- GeminiService.evaluateSystemDesign() [auth users]
+  |-- GeminiService.validateNodeNames() [auth users]
+  v
+ValidationResult → ValidationResultView
+</pre>
+
+<p>The canvas store manages a list of <code>CanvasNode</code> and <code>CanvasEdge</code> objects. On submit, <code>exportGraph()</code> serializes the canvas into a <code>DesignGraph</code> (component list with counts, connection pairs, node labels) that the validation service scores against the level's expected solution.</p>
+
+<h3>Article Reader</h3>
+<pre>
+DocReaderView
+  |-- DocSyncService.download() [if not cached]
+  |-- buildHTML() → ArticleWebView (WKWebView)
+  |      |-- .html → inject CSS + mermaid.js into &lt;head&gt;
+  |      |-- .md → wrap in full HTML doc with marked.js CDN
+  |
+  |-- AI features:
+       |-- ArticleAISheet (summarize / ELI5)
+       |-- ArticleChatView (conversational Q&A)
+</pre>
+
+<h3>Content Pipeline</h3>
+<pre>
+articles/*.md  →  GitHub Action (marked.js)  →  articles/*.html
+                                                      |
+articles/index.md  ←  manual registration  ←──────────┘
+       |
+       v
+DocStore.sync() fetches index.md, parses entries, shows in UI
+DocSyncService.download() fetches individual .html files on first open
+</pre>
+
+<div class="callout">
+  Articles are authored in Markdown with GitHub-style alerts (<code>&gt; [!TIP]</code>, <code>&gt; [!NOTE]</code>, etc.) and Mermaid diagram fences. A GitHub Action converts them to HTML on push. The app fetches and caches the HTML files.
+</div>
+
+<h2>App Launch Sequence</h2>
+<pre>
+SDToolApp.swift
+  |
+  1. Privacy consent screen (first launch only)
+  2. Firebase initialization
+  3. Auth check → Login screen (if needed)
+  4. Splash screen
+  5. Biometric lock (Face ID / Touch ID)
+  6. ContentView → Home
+</pre>
+
+<p>All state transitions are driven by <code>AuthStore.shared</code> and <code>BiometricService.shared</code>.</p>
+
+<h2>Key Files</h2>
+
+<table>
+  <thead>
+    <tr><th>What</th><th>File</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>App launch / gate logic</td><td><code>SDToolApp.swift</code></td></tr>
+    <tr><td>Auth (Google/Apple/Guest)</td><td><code>Auth/AuthService.swift</code>, <code>AuthStore.swift</code></td></tr>
+    <tr><td>AI calls (Gemini)</td><td><code>AI/GeminiService.swift</code></td></tr>
+    <tr><td>AI quota limits</td><td><code>AI/AIQuotaStore.swift</code></td></tr>
+    <tr><td>Article reader</td><td><code>DocList/DocReaderView.swift</code></td></tr>
+    <tr><td>Design canvas</td><td><code>Practice/Views/DesignCanvasView.swift</code></td></tr>
+    <tr><td>Canvas validation</td><td><code>Practice/Services/SDValidationService.swift</code></td></tr>
+    <tr><td>V2 home / tabs</td><td><code>V2/Home/HomeV2.swift</code></td></tr>
+    <tr><td>Blog RSS fetching</td><td><code>Blogs/Services/BlogFeedService.swift</code></td></tr>
+    <tr><td>GitHub content URLs</td><td><code>Models/GitHubConfig.swift</code></td></tr>
+  </tbody>
+</table>
+
+<h2>External Dependencies</h2>
+
+<table>
+  <thead>
+    <tr><th>Service</th><th>Purpose</th><th>Auth Required</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>GitHub Raw Content API</td><td>Fetch articles, blogs index, flashcards</td><td>No</td></tr>
+    <tr><td>Firebase Auth</td><td>Google + Apple Sign-In, guest mode</td><td>N/A</td></tr>
+    <tr><td>Firebase AI (Gemini)</td><td>Design validation, article AI, chat</td><td>Yes (non-guest)</td></tr>
+    <tr><td>RSS Feeds</td><td>Engineering blog aggregation</td><td>No</td></tr>
+  </tbody>
+</table>
+
+</div>
+</body>
+</html>
